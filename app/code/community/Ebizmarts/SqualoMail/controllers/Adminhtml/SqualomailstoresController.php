@@ -10,7 +10,9 @@
  * @license   http://opensource.org/licenses/osl-3.0.php  Open Software License (OSL 3.0)
  * @file:     SqualomailstoresController.php
  */
-class Ebizmarts_SqualoMail_Adminhtml_SqualomailstoresController extends Mage_Adminhtml_Controller_Action
+require_once dirname(__FILE__) . '/AclCompat.php';
+
+class Ebizmarts_SqualoMail_Adminhtml_SqualomailstoresController extends Ebizmarts_SqualoMail_Adminhtml_AclController
 {
 
     /**
@@ -279,7 +281,7 @@ class Ebizmarts_SqualoMail_Adminhtml_SqualomailstoresController extends Mage_Adm
         $this->_redirect('*/*/index');
     }
 
-    protected function _isAllowed()
+    protected function _squalomailIsAllowed()
     {
         $acl = '';
         switch ($this->getRequest()->getActionName()) {

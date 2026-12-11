@@ -63,7 +63,7 @@ class Ebizmarts_SqualoMail_Block_Adminhtml_Customer_Edit_Tab_Squalomail extends 
     /**
      * @return Ebizmarts_SqualoMail_Helper_Data
      */
-    public function getHelper()
+    public function getHelper($type = null)
     {
         return $this->_helper;
     }

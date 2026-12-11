@@ -81,7 +81,7 @@ class Ebizmarts_SqualoMail_Block_Adminhtml_System_Config_Form_Field_Mapfields
     /**
      * @return Ebizmarts_SqualoMail_Helper_Data
      */
-    public function getHelper()
+    public function getHelper($type = null)
     {
         return $this->_helper;
     }

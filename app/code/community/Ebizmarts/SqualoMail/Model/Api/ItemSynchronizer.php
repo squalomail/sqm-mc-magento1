@@ -162,6 +162,18 @@ class Ebizmarts_SqualoMail_Model_Api_ItemSynchronizer
         $this->_updateSyncData($id);
     }
 
+    /**
+     * Products previously skipped as unsupported are sent again as a single variant.
+     *
+     * @param string|null $error
+     * @return bool
+     */
+    protected function isUnsupportedProductSyncError($error)
+    {
+        return is_string($error)
+            && strpos($error, 'This product type is not supported on SqualoMail.') !== false;
+    }
+
     protected function addSyncDataToken($id, $token)
     {
         $this->_updateSyncData(

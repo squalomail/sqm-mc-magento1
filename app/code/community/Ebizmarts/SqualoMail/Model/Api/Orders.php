@@ -419,10 +419,6 @@ class Ebizmarts_SqualoMail_Model_Api_Orders extends Ebizmarts_SqualoMail_Model_A
                 if (!$variant) {
                     continue;
                 }
-            } elseif ($item->getProductType() == Mage_Catalog_Model_Product_Type::TYPE_BUNDLE
-                || $item->getProductType() == Mage_Catalog_Model_Product_Type::TYPE_GROUPED
-            ) {
-                continue;
             } else {
                 $variant = $productId;
             }
@@ -430,7 +426,11 @@ class Ebizmarts_SqualoMail_Model_Api_Orders extends Ebizmarts_SqualoMail_Model_A
             $productSyncError = $productSyncData->getSqualomailSyncError();
             $isProductEnabled = $apiProduct->isProductEnabled($productId);
 
-            if (!$isProductEnabled || ($productSyncData->getSqualomailSyncDelta() && $productSyncError == '')) {
+            if ($this->isUnsupportedProductSyncError($productSyncError)) {
+                $productSyncError = '';
+            }
+
+            if (!$isProductEnabled || $productSyncError == '') {
                 $itemCount++;
                 $lines[] = array(
                     "id" => (string)$itemCount,

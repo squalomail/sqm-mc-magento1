@@ -11,7 +11,9 @@
  * @date:     6/10/16 12:35 PM
  * @file:     SqualomailerrorsController.php
  */
-class Ebizmarts_SqualoMail_Adminhtml_SqualomailerrorsController extends Mage_Adminhtml_Controller_Action
+require_once dirname(__FILE__) . '/AclCompat.php';
+
+class Ebizmarts_SqualoMail_Adminhtml_SqualomailerrorsController extends Ebizmarts_SqualoMail_Adminhtml_AclController
 {
     const MAX_RETRIES = 5;
 
@@ -89,7 +91,7 @@ class Ebizmarts_SqualoMail_Adminhtml_SqualomailerrorsController extends Mage_Adm
         return;
     }
 
-    protected function _isAllowed()
+    protected function _squalomailIsAllowed()
     {
         switch ($this->getRequest()->getActionName()) {
         case 'index':

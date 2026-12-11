@@ -11,7 +11,9 @@
  * @date:     5/27/16 1:50 PM
  * @file:     EcommerceController.php
  */
-class Ebizmarts_SqualoMail_Adminhtml_EcommerceController extends Mage_Adminhtml_Controller_Action
+require_once dirname(__FILE__) . '/AclCompat.php';
+
+class Ebizmarts_SqualoMail_Adminhtml_EcommerceController extends Ebizmarts_SqualoMail_Adminhtml_AclController
 {
     public function renderresendecomAction()
     {
@@ -79,6 +81,28 @@ class Ebizmarts_SqualoMail_Adminhtml_EcommerceController extends Mage_Adminhtml_
         $mageApp->getResponse()->setBody($success);
     }
 
+    public function resetResendAction()
+    {
+        $helper = $this->makeHelper();
+        $mageApp = $helper->getMageApp();
+        $request = $this->getRequest();
+        $scope = $request->getParam('scope');
+        $scopeId = $request->getParam('scope_id');
+        $success = 0;
+        $allowedScopes = array('default', 'websites', 'stores');
+
+        if (in_array($scope, $allowedScopes, true)) {
+            try {
+                $helper->resetResendState($scopeId, $scope);
+                $success = 1;
+            } catch (Exception $e) {
+                $helper->logError($e->getMessage());
+            }
+        }
+
+        $mageApp->getResponse()->setBody($success);
+    }
+
     public function createMergeFieldsAction()
     {
         $helper = $this->makeHelper();
@@ -96,10 +120,11 @@ class Ebizmarts_SqualoMail_Adminhtml_EcommerceController extends Mage_Adminhtml_
         $mageApp->getResponse()->setBody($success);
     }
 
-    protected function _isAllowed()
+    protected function _squalomailIsAllowed()
     {
         switch ($this->getRequest()->getActionName()) {
         case 'resetLocalErrors':
+        case 'resetResend':
         case 'renderresendecom':
         case 'resendEcommerceData':
         case 'createMergeFields':

@@ -196,14 +196,10 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     protected function _buildDeleteProductRequest($product, $batchId, $squalomailStoreId)
     {
-        if ($this->isBundleProduct($product)) {
-            return array();
-        } else {
-            $data = array();
-            $data['method'] = "DELETE";
-            $data['path'] = "/ecommerce/stores/" . $squalomailStoreId . "/products/" . $product->getId();
-            $data['operation_id'] = $batchId . '_' . $product->getId();
-        }
+        $data = array();
+        $data['method'] = "DELETE";
+        $data['path'] = "/ecommerce/stores/" . $squalomailStoreId . "/products/" . $product->getId();
+        $data['operation_id'] = $batchId . '_' . $product->getId();
 
         return $data;
     }
@@ -220,12 +216,15 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
 
         $variantProducts = array();
 
-        if ($this->isSimpleProduct($product)) {
+        if ($this->isSimpleProduct($product)
+            || $this->isVirtualProduct($product)
+            || $this->isDownloadableProduct($product)
+            || $this->isBundleProduct($product)
+            || $this->isGroupedProduct($product)
+        ) {
             $variantProducts[] = $product;
         } elseif ($this->isConfigurableProduct($product)) {
             $variantProducts = $this->makeProductChildrenArray($product, $magentoStoreId);
-        } elseif ($this->isVirtualProduct($product) || $this->isDownloadableProduct($product)) {
-            $variantProducts[] = $product;
         } else {
             return array();
         }
@@ -284,6 +283,8 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
         if ($this->isSimpleProduct($product)
             || $this->isVirtualProduct($product)
             || $this->isDownloadableProduct($product)
+            || $this->isBundleProduct($product)
+            || $this->isGroupedProduct($product)
         ) {
             $variantProducts[] = $product;
             $parentIds = $this->_productTypeConfigurableResource->getParentIdsByChild($product->getId());
@@ -571,10 +572,7 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
                 $squalomailStoreId
             );
 
-            if ($productId != $itemProductId
-                || $this->isBundleProduct($product)
-                || $this->isGroupedProduct($product)
-            ) {
+            if ($productId != $itemProductId) {
                 if ($productId) {
                     $this->addSyncDataError(
                         $productId,
@@ -591,8 +589,11 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
             $syncModified = $productSyncData->getSqualomailSyncModified();
             $productSyncDelta = $productSyncData->getSqualomailSyncDelta();
             $isProductEnabled = $this->isProductEnabled($productId);
+            $wasMarkedUnsupported = $this->isUnsupportedProductSyncError(
+                $productSyncData->getSqualomailSyncError()
+            );
 
-            if ($syncModified && $isProductEnabled) {
+            if ($syncModified && $isProductEnabled && !$wasMarkedUnsupported) {
                 $buildUpdateOperations = $this->_buildUpdateProductRequest(
                     $product,
                     $batchId
@@ -606,7 +607,7 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
                     );
                     $this->addSyncData($productId);
                 }
-            } elseif (!$productSyncDelta || !$isProductEnabled) {
+            } elseif (!$productSyncDelta || !$isProductEnabled || $wasMarkedUnsupported) {
                 $bodyData = $this->_buildNewProductRequest($product, $batchId);
 
                 if ($bodyData !== false) {

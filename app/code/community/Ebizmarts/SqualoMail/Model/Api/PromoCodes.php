@@ -251,7 +251,7 @@ class Ebizmarts_SqualoMail_Model_Api_PromoCodes extends Ebizmarts_SqualoMail_Mod
     /**
      * @param $collection
      */
-    public function joinSqualomailSyncDataWithoutWhere($collection)
+    public function joinSqualomailSyncDataWithoutWhere($collection, $mailchimpStoreId = null)
     {
         $columns = array(
             "m4m.related_id",

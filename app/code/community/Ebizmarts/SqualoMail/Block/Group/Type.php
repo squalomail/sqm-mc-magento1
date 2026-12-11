@@ -38,7 +38,7 @@ class Ebizmarts_SqualoMail_Block_Group_Type extends Mage_Core_Block_Template
     /**
      * @return Ebizmarts_SqualoMail_Helper_Data
      */
-    public function getHelper()
+    public function getHelper($type = null)
     {
         return $this->_helper;
     }

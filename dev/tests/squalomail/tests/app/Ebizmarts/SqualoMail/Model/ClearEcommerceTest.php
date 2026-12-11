@@ -129,7 +129,7 @@ class Ebizmarts_SqualoMail_Model_ClearEcommerceTest extends PHPUnit_Framework_Te
     public function testClearEcommerceDeteleRows()
     {
         $idsArray = array(1, 3, 4);
-        $ids = implode($idsArray, ', ');
+        $ids = implode(', ', $idsArray);
         $where = array("related_id IN ($ids)", "type = '" . Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT . "'");
         $tableName = 'squalomail_ecommerce_sync_data';
 

@@ -24,7 +24,7 @@ class Ebizmarts_SqualoMail_Block_Popup_Emailcatcher extends Mage_Core_Block_Temp
     /**
      * @return Ebizmarts_SqualoMail_Helper_Data
      */
-    public function getHelper()
+    public function getHelper($type = null)
     {
         return Mage::helper('squalomail');
     }
@@ -91,13 +91,11 @@ class Ebizmarts_SqualoMail_Block_Popup_Emailcatcher extends Mage_Core_Block_Temp
                     ->setStoreId($storeId);
 
                 if ($fName) {
-                    $subscriberFname = filter_var($fName, FILTER_SANITIZE_STRING);
-                    $subscriber->setSubscriberFirstname($subscriberFname);
+                    $subscriber->setSubscriberFirstname(trim(strip_tags((string) $fName)));
                 }
 
                 if ($lName) {
-                    $subscriberLname = filter_var($lName, FILTER_SANITIZE_STRING);
-                    $subscriber->setSubscriberLastname($subscriberLname);
+                    $subscriber->setSubscriberLastname(trim(strip_tags((string) $lName)));
                 }
 
                 $subscriber->subscribe($email);

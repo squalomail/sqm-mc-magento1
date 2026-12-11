@@ -141,6 +141,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
         $magentoStoreId = $this->getMagentoStoreId();
 
         $helper = $this->getHelper();
+        $dateHelper = $this->getDateHelper();
         $batchId = $this->getBatchId();
 
         $modifiedCarts = $this->buildEcommerceCollectionToSync(
@@ -209,11 +210,23 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
                     $this->addSyncDataToken($cartId, $this->getToken());
                 } else {
                     $error = $helper->__('There is not supported products in this cart.');
-                    $this->addSyncDataError($cartId, $error);
+                    $this->addSyncDataError(
+                        $cartId,
+                        $error,
+                        null,
+                        false,
+                        $dateHelper->formatDate(null, 'Y-m-d H:i:s')
+                    );
                 }
             } else {
                 $jsonErrorMessage = json_last_error_msg();
-                $this->addSyncDataError($cartId, $jsonErrorMessage, $this->getToken());
+                $this->addSyncDataError(
+                    $cartId,
+                    $jsonErrorMessage,
+                    $this->getToken(),
+                    false,
+                    $dateHelper->formatDate(null, 'Y-m-d H:i:s')
+                );
 
                 //json encode failed
                 $this->logSyncError(
@@ -321,7 +334,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
                         $error,
                         null,
                         false,
-                        $dateHelper->getCurrentDateTime()
+                        $dateHelper->formatDate(null, 'Y-m-d H:i:s')
                     );
                 }
             } else {
@@ -332,7 +345,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
                     $jsonErrorMessage,
                     null,
                     false,
-                    $dateHelper->getCurrentDateTime()
+                    $dateHelper->formatDate(null, 'Y-m-d H:i:s')
                 );
 
                 //json encode failed
@@ -441,10 +454,6 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
                 ->getEcommerceSyncDataItem($productId, $isTypeProduct, $squalomailStoreId);
             $line = array();
 
-            if ($item->getProductType() == 'bundle' || $item->getProductType() == 'grouped') {
-                continue;
-            }
-
             if ($this->isProductTypeConfigurable($item)) {
                 $variant = null;
 
@@ -466,11 +475,11 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
             $isProductEnabled = $apiProduct->isProductEnabled($productId, $magentoStoreId);
 
             // EnSplet Custom: Skip error check for product already exist error in table squalomail_ecommerce_sync_data (default: false)
-            if (self::SKIP_ERROR_CHECK) {
+            if (self::SKIP_ERROR_CHECK || $this->isUnsupportedProductSyncError($productSyncError)) {
                 $productSyncError = '';
             }
 
-            if (!$isProductEnabled || ($productSyncData->getSqualomailSyncDelta() && $productSyncError == '')) {
+            if (!$isProductEnabled || $productSyncError == '') {
                 $itemCount++;
                 $line['id'] = (string)$itemCount;
                 $line['product_id'] = $productId;

@@ -417,18 +417,15 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
         $oldProductId = 2;
         $newProductId = 3;
         $batchId = 'storeid-1_PRO_2018-03-15-19-16-36-84319400_';
-        $ecomSyncDateFlag = '2018-03-14 15:03:36';
         $itemOneSyncDelta = '2018-03-14 15:03:37';
         $itemTwoSyncDelta = '2018-03-14 15:03:35';
-        $error = "This product type is not supported on SqualoMail. (product id: $groupedProductId)";
-
         $productsApiMock = $this->_productsApiMock
             ->setMethods(
                 array(
                         'getSqualomailStoreId', 'getMagentoStoreId',
-                        'makeBatchId', 'loadProductById', 'isGroupedProduct', 'getSqualomailEcommerceSyncDataModel',
-                        'isBundleProduct', '_buildUpdateProductRequest', '_buildNewProductRequest', 'isProductEnabled',
-                        'getDateHelper', 'addSyncData', 'addSyncDataError'
+                        'makeBatchId', 'loadProductById', 'getSqualomailEcommerceSyncDataModel',
+                        '_buildUpdateProductRequest', '_buildNewProductRequest', 'isProductEnabled',
+                        'addSyncData', 'addSyncDataError'
                 )
             )
             ->getMock();
@@ -458,14 +455,14 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
             ->setMethods(array('getId'))
             ->getMock();
 
-        $dateHelperMock = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Date::class)
-            ->disableOriginalConstructor()
-            ->setMethods(array('formatDate'))
-            ->getMock();
-
         $syncDataItemMock = $this->getMockBuilder(Ebizmarts_SqualoMail_Model_Ecommercesyncdata::class)
             ->disableOriginalConstructor()
-            ->setMethods(array('getSqualomailSyncModified', 'getSqualomailSyncDelta', 'getEcommerceSyncDataItem'))
+            ->setMethods(array(
+                'getSqualomailSyncModified',
+                'getSqualomailSyncDelta',
+                'getSqualomailSyncError',
+                'getEcommerceSyncDataItem'
+            ))
             ->getMock();
 
         $productsApiMock->expects($this->once())->method('getSqualomailStoreId')->willReturn($squalomailStoreId);
@@ -498,19 +495,14 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
             $newProductId
         );
 
-        $dateHelperMock->expects($this->once())
-            ->method('formatDate')
-            ->with(null, 'Y-m-d H:i:s')
-            ->willReturn($ecomSyncDateFlag);
-
-        $productsApiMock->expects($this->once())->method('getDateHelper')->willReturn($dateHelperMock);
-
-        $productsApiMock->expects($this->exactly(2))
+        $productsApiMock->expects($this->exactly(3))
             ->method('isProductEnabled')
             ->withConsecutive(
+                array($groupedProductId),
                 array($oldProductId),
                 array($newProductId)
             )->willReturnOnConsecutiveCalls(
+                true,
                 true,
                 false
             );
@@ -528,31 +520,14 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
             $syncDataItemMock
         );
 
-        $productsApiMock->expects($this->exactly(3))->method('isBundleProduct')->withConsecutive(
-            array($productMock),
-            array($productMock),
-            array($productMock)
-        )->willReturnOnConsecutiveCalls(
-            false,
-            false,
-            false
-        );
+        $syncDataItemMock->expects($this->exactly(3))->method('getSqualomailSyncModified')
+            ->willReturnOnConsecutiveCalls(0, 1, 0);
 
-        $productsApiMock->expects($this->exactly(3))->method('isGroupedProduct')->withConsecutive(
-            array($productMock),
-            array($productMock),
-            array($productMock)
-        )->willReturnOnConsecutiveCalls(
-            true,
-            false,
-            false
-        );
+        $syncDataItemMock->expects($this->exactly(3))->method('getSqualomailSyncDelta')
+            ->willReturnOnConsecutiveCalls(null, $itemOneSyncDelta, $itemTwoSyncDelta);
 
-        $syncDataItemMock->expects($this->exactly(2))->method('getSqualomailSyncModified')
-            ->willReturnOnConsecutiveCalls(1, 0);
-
-        $syncDataItemMock->expects($this->exactly(2))->method('getSqualomailSyncDelta')
-            ->willReturnOnConsecutiveCalls($itemOneSyncDelta, $itemTwoSyncDelta);
+        $syncDataItemMock->expects($this->exactly(3))->method('getSqualomailSyncError')
+            ->willReturn('');
 
         $productsApiMock
             ->expects($this->once())
@@ -561,20 +536,19 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
             ->willReturn(array());
 
         $productsApiMock
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('_buildNewProductRequest')
             ->with($productMock, $batchId)
             ->willReturn(array());
 
         $productsApiMock
-            ->expects($this->once())
-            ->method('addSyncDataError')
-            ->with($groupedProductId, $error, null, null, $ecomSyncDateFlag);
+            ->expects($this->never())
+            ->method('addSyncDataError');
 
         $productsApiMock
-            ->expects($this->once())
+            ->expects($this->exactly(2))
             ->method('addSyncData')
-            ->withConsecutive($newProductId);
+            ->withConsecutive(array($groupedProductId), array($oldProductId));
 
         $productsApiMock->sendModifiedProduct($orderMock);
     }

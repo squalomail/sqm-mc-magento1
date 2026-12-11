@@ -365,6 +365,20 @@
                                 <active>1</active>
                             </depends>
                         </resend_ecommerce_data>
+                        <reset_resend translate="comment">
+                            <frontend_type>button</frontend_type>
+                            <frontend_model>squalomail/adminhtml_system_config_resetResend</frontend_model>
+                            <sort_order>235</sort_order>
+                            <show_in_default>1</show_in_default>
+                            <show_in_website>1</show_in_website>
+                            <show_in_store>1</show_in_store>
+                            <comment>
+                                <model>squalomail/adminhtml_resetresend_comment</model>
+                            </comment>
+                            <depends>
+                                <active>1</active>
+                            </depends>
+                        </reset_resend>
                         <customer_batch_amount translate="label">
                             <label>Customer amount to be sent per run</label>
                             <frontend_type>select</frontend_type>

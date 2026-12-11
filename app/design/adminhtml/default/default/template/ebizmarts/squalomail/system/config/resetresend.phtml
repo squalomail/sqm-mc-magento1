@@ -1,0 +1,20 @@
+<script type="text/javascript">
+    //<![CDATA[
+    function resetEcommerceResend() {
+        new Ajax.Request('<?php echo $this->escapeUrl($this->getAjaxCheckUrl()) ?>', {
+            method: 'get',
+            onSuccess: function (transport) {
+                if (transport.responseText == 1) {
+                    alert('Ecommerce resend flags were cleared. Synced data was not deleted.');
+                } else {
+                    alert('An error happened while clearing the ecommerce resend flags.');
+                }
+            },
+            onFailure: function () {
+                alert('Something went wrong.');
+            }
+        });
+    }
+    //]]>
+</script>
+<?php echo $this->getButtonHtml(); ?>

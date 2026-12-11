@@ -11,7 +11,9 @@
  * @date:     5/27/16 1:50 PM
  * @file:     EcommerceController.php
  */
-class Ebizmarts_SqualoMail_Adminhtml_SqualomailController extends Mage_Adminhtml_Controller_Action
+require_once dirname(__FILE__) . '/AclCompat.php';
+
+class Ebizmarts_SqualoMail_Adminhtml_SqualomailController extends Ebizmarts_SqualoMail_Adminhtml_AclController
 {
 
     protected $_helper;
@@ -176,7 +178,7 @@ class Ebizmarts_SqualoMail_Adminhtml_SqualomailController extends Mage_Adminhtml
     /**
      * @return mixed
      */
-    protected function _isAllowed()
+    protected function _squalomailIsAllowed()
     {
         $acl = null;
         switch ($this->getRequest()->getActionName()) {

@@ -2369,6 +2369,8 @@ class Ebizmarts_SqualoMail_Helper_Data extends Mage_Core_Helper_Abstract
             }
         } catch (Ebizmarts_SqualoMail_Helper_Data_ApiKeyException $e) {
             $this->logError($e->getMessage());
+        } catch (SqualoMail_Error $e) {
+            $this->logError($e->getFriendlyMessage());
         }
     }
 
@@ -2565,6 +2567,75 @@ class Ebizmarts_SqualoMail_Helper_Data extends Mage_Core_Helper_Abstract
         $config->deleteConfig(Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_RESEND_ENABLED, $scope, $scopeId);
         $config->deleteConfig(Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_RESEND_TURN, $scope, $scopeId);
         $config->cleanCache();
+    }
+
+    /**
+     * Clear a stuck ecommerce resend for the current scope.
+     * Store view also clears its website, and a website clears its store views,
+     * because the cron reads every resend_turn row.
+     *
+     * @param int|string $scopeId
+     * @param string     $scope
+     * @throws Mage_Core_Exception
+     */
+    public function resetResendState($scopeId, $scope = 'stores')
+    {
+        foreach ($this->collectResendResetTargets($scopeId, $scope) as $target) {
+            $this->deleteResendConfigValues($target['scope_id'], $target['scope']);
+        }
+    }
+
+    /**
+     * @param int|string $scopeId
+     * @param string     $scope
+     * @return array
+     * @throws Mage_Core_Exception
+     */
+    protected function collectResendResetTargets($scopeId, $scope)
+    {
+        $targets = array();
+        $add = function ($targetScope, $targetScopeId) use (&$targets) {
+            $targets[$targetScope . ':' . $targetScopeId] = array(
+                'scope' => $targetScope,
+                'scope_id' => $targetScopeId
+            );
+        };
+
+        if ($scope === 'default' || (int)$scopeId === 0) {
+            $add('default', 0);
+            $paths = array(
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_RESEND_ENABLED,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_RESEND_TURN,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_CUSTOMER_LAST_ID,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_PRODUCT_LAST_ID,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_ORDER_LAST_ID,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_CART_LAST_ID,
+                Ebizmarts_SqualoMail_Model_Config::ECOMMERCE_PCD_LAST_ID
+            );
+            $rows = Mage::getResourceModel('core/config_data_collection')
+                ->addFieldToFilter('path', array('in' => $paths));
+
+            foreach ($rows as $row) {
+                $add($row->getScope(), $row->getScopeId());
+            }
+
+            return array_values($targets);
+        }
+
+        $add($scope, $scopeId);
+
+        if ($scope === 'stores') {
+            $websiteId = $this->getMageApp()->getStore($scopeId)->getWebsiteId();
+            $add('websites', $websiteId);
+        } elseif ($scope === 'websites') {
+            $storeIds = $this->getCoreWebsite()->load($scopeId)->getStoreIds();
+
+            foreach ($storeIds as $storeId) {
+                $add('stores', $storeId);
+            }
+        }
+
+        return array_values($targets);
     }
 
     /**
