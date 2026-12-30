@@ -148,7 +148,7 @@ class Ebizmarts_SqualoMail_Model_Ecommercesyncdata extends Mage_Core_Model_Abstr
             $ecommerceSyncDataItem->setData("batch_id", '-1');
         }
 
-        if ($syncError) {
+        if ($syncError !== null) {
             $ecommerceSyncDataItem->setData("squalomail_sync_error", $syncError);
         }
 

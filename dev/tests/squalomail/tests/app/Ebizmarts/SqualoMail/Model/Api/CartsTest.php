@@ -309,7 +309,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
 
         $cartModelMock = $this->getMockBuilder(Mage_Sales_Model_Quote::class)
             ->disableOriginalConstructor()
-            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId'))
+            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId', 'getAllVisibleItems'))
             ->getMock();
 
         $cartByEmailModelMock = $this->getMockBuilder(Mage_Sales_Model_Quote::class)
@@ -376,6 +376,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
             ->willReturn(new ArrayIterator(array($cartModelMock)));
 
         $cartModelMock->expects($this->once())->method('getEntityId')->willReturn(self::CART_ID);
+        $cartModelMock->expects($this->once())->method('getAllVisibleItems')->willReturn(array('item'));
         $cartsApiMock->expects($this->once())->method('getCustomerModel')->willReturn($customerModelMock);
 
         $cartsApiMock->expects($this->once())->method('getWebSiteIdFromMagentoStoreId')
@@ -466,7 +467,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
 
         $cartModelMock = $this->getMockBuilder(Mage_Sales_Model_Quote::class)
             ->disableOriginalConstructor()
-            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId'))
+            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId', 'getAllVisibleItems'))
             ->getMock();
 
         $cartsCollectionMock = $this
@@ -522,6 +523,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
             ->willReturn(new ArrayIterator(array($cartModelMock)));
 
         $cartModelMock->expects($this->once())->method('getEntityId')->willReturn(self::CART_ID);
+        $cartModelMock->expects($this->once())->method('getAllVisibleItems')->willReturn(array('item'));
         $cartsApiMock->expects($this->once())->method('getCustomerModel')->willReturn($customerModelMock);
 
         $cartsApiMock->expects($this->once())->method('getWebSiteIdFromMagentoStoreId')
@@ -588,13 +590,13 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
                 'makeCart',
                 'addProductNotSentData',
                 'addSyncDataToken',
-                'addSyncDataError',
+                'handleCartWithoutSupportedProducts',
             )
         )->getMock();
 
         $cartModelMock = $this->getMockBuilder(Mage_Sales_Model_Quote::class)
             ->disableOriginalConstructor()
-            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId'))
+            ->setMethods(array('getEntityId', 'getCustomerEmail', 'getCustomerId', 'getAllVisibleItems'))
             ->getMock();
 
         $cartByEmailModelMock = $this->getMockBuilder(Mage_Sales_Model_Quote::class)
@@ -661,6 +663,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
             ->willReturn(new ArrayIterator(array($cartModelMock)));
 
         $cartModelMock->expects($this->once())->method('getEntityId')->willReturn(self::CART_ID);
+        $cartModelMock->expects($this->once())->method('getAllVisibleItems')->willReturn(array('item'));
         $cartsApiMock->expects($this->once())->method('getCustomerModel')->willReturn($customerModelMock);
 
         $cartsApiMock->expects($this->once())->method('getWebSiteIdFromMagentoStoreId')
@@ -699,8 +702,8 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
         $cartsApiMock->expects($this->once())->method('addProductNotSentData')->with($cartModelMock, $allCarts)
             ->willReturn($allCarts);
         $cartsApiMock->expects($this->once())->method('makeCart')->with($cartModelMock, true)->willReturn($cartJson);
-        $cartsApiMock->expects($this->once())->method('addSyncDataError')
-            ->with(self::CART_ID, "There is not supported products in this cart.", null);
+        $cartsApiMock->expects($this->once())->method('handleCartWithoutSupportedProducts')
+            ->with($cartModelMock);
 
         $cartsApiMock->expects($this->once())->method('setToken')->with(null);
 
@@ -1374,7 +1377,7 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
                 'addProductNotSentData',
                 'makeCart',
                 'addSyncDataToken',
-                'addSyncDataError',
+                'handleCartWithoutSupportedProducts',
                 'getToken'
             )
         )->getMock();
@@ -1505,11 +1508,8 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
             ->willReturn($allCarts);
 
         $cartsApiMock->expects($this->once())->method('makeCart')->with($cartModelMock)->willReturn($cartJson);
-        $dateHelperMock->expects($this->once())->method('getCurrentDateTime')->willReturn(self::DATE);
-        $cartsApiMock->expects($this->once())->method('addSyncDataError')
-            ->with(
-                self::CART_ID, 'There is not supported products in this cart.', null, false, self::DATE
-            );
+        $cartsApiMock->expects($this->once())->method('handleCartWithoutSupportedProducts')
+            ->with($cartModelMock);
 
         $cartsApiMock->_getNewQuotes();
     }
@@ -1749,5 +1749,119 @@ class Ebizmarts_SqualoMail_Model_Api_CartsTest extends PHPUnit_Framework_TestCas
             ->willReturn(array());
 
         $cartsApiMock->makeCart($cartModelMock, $isModified);
+    }
+
+    public function testGetCartItemVariantIdUsesSimpleSkuFallback()
+    {
+        $cartsApiMock = $this->_cartsApiMock
+            ->setMethods(array('getProductIdBySku'))
+            ->getMock();
+
+        $itemMock = $this->getMockBuilder(Mage_Sales_Model_Quote_Item::class)
+            ->disableOriginalConstructor()
+            ->setMethods(array('getProductType', 'getOptionByCode', 'getChildren', 'getProductId', 'getSku'))
+            ->getMock();
+
+        $itemMock->expects($this->once())
+            ->method('getProductType')
+            ->willReturn(Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
+        $itemMock->expects($this->once())->method('getOptionByCode')->with('simple_product')->willReturn(null);
+        $itemMock->expects($this->once())->method('getChildren')->willReturn(array());
+        $itemMock->expects($this->once())->method('getProductId')->willReturn(100);
+        $itemMock->expects($this->once())->method('getSku')->willReturn('SIMPLE-SKU');
+        $cartsApiMock->expects($this->once())->method('getProductIdBySku')->with('SIMPLE-SKU')->willReturn(310);
+
+        $reflection = new ReflectionClass(get_class($cartsApiMock));
+        $method = $reflection->getMethod('getCartItemVariantId');
+        $method->setAccessible(true);
+
+        $this->assertEquals(310, $method->invoke($cartsApiMock, $itemMock));
+    }
+
+    public function testGetCartItemVariantIdIgnoresConfigurableParentSku()
+    {
+        $cartsApiMock = $this->_cartsApiMock
+            ->setMethods(array('getProductIdBySku'))
+            ->getMock();
+
+        $itemMock = $this->getMockBuilder(Mage_Sales_Model_Quote_Item::class)
+            ->disableOriginalConstructor()
+            ->setMethods(array('getProductType', 'getOptionByCode', 'getChildren', 'getProductId', 'getSku'))
+            ->getMock();
+
+        $itemMock->expects($this->once())
+            ->method('getProductType')
+            ->willReturn(Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
+        $itemMock->expects($this->once())->method('getOptionByCode')->with('simple_product')->willReturn(null);
+        $itemMock->expects($this->once())->method('getChildren')->willReturn(array());
+        $itemMock->expects($this->once())->method('getProductId')->willReturn(100);
+        $itemMock->expects($this->once())->method('getSku')->willReturn('PARENT-SKU');
+        $cartsApiMock->expects($this->once())->method('getProductIdBySku')->with('PARENT-SKU')->willReturn(100);
+
+        $reflection = new ReflectionClass(get_class($cartsApiMock));
+        $method = $reflection->getMethod('getCartItemVariantId');
+        $method->setAccessible(true);
+
+        $this->assertNull($method->invoke($cartsApiMock, $itemMock));
+    }
+
+    public function testSimpleOptionSkipsParentAndUsesVariantValue()
+    {
+        $api = $this->_cartsApiMock->setMethods(array('getProductIdBySku'))->getMock();
+        $api->expects($this->never())->method('getProductIdBySku');
+        $item = $this->getMockBuilder(Varien_Object::class)->setMethods(array('getOptionByCode'))->getMock();
+        $item->setProductType(Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
+        $item->setProductId(100);
+        $option = new Varien_Object(array(
+            'product' => new Varien_Object(array('id' => 100)),
+            'product_id' => '100',
+            'value' => '310'
+        ));
+        $item->expects($this->once())->method('getOptionByCode')->with('simple_product')->willReturn($option);
+
+        $method = new ReflectionMethod($api, 'getCartItemVariantId');
+        $method->setAccessible(true);
+        $this->assertSame('310', $method->invoke($api, $item));
+    }
+
+    public function testParentChildIdFallsBackToMagicChildSku()
+    {
+        $api = $this->_cartsApiMock->setMethods(array('getProductIdBySku'))->getMock();
+        $item = $this->getMockBuilder(Varien_Object::class)->setMethods(array('getOptionByCode'))->getMock();
+        $item->setProductType(Mage_Catalog_Model_Product_Type::TYPE_CONFIGURABLE);
+        $item->setProductId(100);
+        $item->setChildren(array(new Varien_Object(array('product_id' => '100', 'sku' => 'CHILD'))));
+        $api->expects($this->once())->method('getProductIdBySku')->with('CHILD')->willReturn(310);
+
+        $method = new ReflectionMethod($api, 'getCartItemVariantId');
+        $method->setAccessible(true);
+        $this->assertSame(310, $method->invoke($api, $item));
+    }
+
+    public function testMarkEmptyCartAsSyncedSetsDeltaAndNonNullBatchId()
+    {
+        $cartsApiMock = $this->_cartsApiMock
+            ->setMethods(array('getDateHelper', '_updateSyncData'))
+            ->getMock();
+
+        $dateHelperMock = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Date::class)
+            ->disableOriginalConstructor()
+            ->setMethods(array('formatDate'))
+            ->getMock();
+
+        $cartsApiMock->expects($this->once())->method('getDateHelper')->willReturn($dateHelperMock);
+        $dateHelperMock->expects($this->once())
+            ->method('formatDate')
+            ->with(null, 'Y-m-d H:i:s')
+            ->willReturn('2026-12-25 10:00:00');
+        $cartsApiMock->expects($this->once())
+            ->method('_updateSyncData')
+            ->with(self::CART_ID, '2026-12-25 10:00:00', null, 0, null, null, null, false, -1);
+
+        $reflection = new ReflectionClass(get_class($cartsApiMock));
+        $method = $reflection->getMethod('markEmptyCartAsSynced');
+        $method->setAccessible(true);
+
+        $method->invoke($cartsApiMock, self::CART_ID);
     }
 }

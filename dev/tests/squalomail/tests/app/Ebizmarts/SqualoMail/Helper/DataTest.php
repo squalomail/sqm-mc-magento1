@@ -2114,4 +2114,23 @@ class Ebizmarts_SqualoMail_Helper_DataTest extends PHPUnit_Framework_TestCase
 
         $this->assertEquals($testData, $unserializedData);
     }
+
+    public function testIsAlreadyExistsApiError()
+    {
+        $helper = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Data::class)
+            ->disableOriginalConstructor()
+            ->setMethods(array('isErrorLogEnabled'))
+            ->getMock();
+
+        $this->assertTrue(
+            $helper->isAlreadyExistsApiError(
+                'Product with given id already exist. please use PUT/PATCH to update'
+            )
+        );
+        $this->assertTrue(
+            $helper->isAlreadyExistsApiError('A product with the provided ID already exists.')
+        );
+        $this->assertFalse($helper->isAlreadyExistsApiError('Invalid Resource'));
+        $this->assertFalse($helper->isAlreadyExistsApiError(null));
+    }
 }

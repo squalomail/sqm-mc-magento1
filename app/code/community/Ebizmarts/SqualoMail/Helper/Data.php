@@ -907,6 +907,17 @@ class Ebizmarts_SqualoMail_Helper_Data extends Mage_Core_Helper_Abstract
     }
 
     /**
+     * SqualoMail returns "already exist" while the Mailchimp module checked "already exists".
+     *
+     * @param mixed $message
+     * @return bool
+     */
+    public function isAlreadyExistsApiError($message)
+    {
+        return is_string($message) && stripos($message, 'already exist') !== false;
+    }
+
+    /**
      * Save the message errors for the data sent
      * succesfully or not to Squalomail
      * in the file "Squalomail_Batch_Status.log"

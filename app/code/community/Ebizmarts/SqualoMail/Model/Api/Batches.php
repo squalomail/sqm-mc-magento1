@@ -73,6 +73,8 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
         $this->_apiCustomers = Mage::getModel('squalomail/api_customers');
         $this->_apiCarts = Mage::getModel('squalomail/api_carts');
         $this->_apiOrders = Mage::getModel('squalomail/api_orders');
+        $this->_apiCarts->setApiProducts($this->_apiProducts);
+        $this->_apiOrders->setApiProducts($this->_apiProducts);
         $this->_apiPromoRules = Mage::getModel('squalomail/api_promoRules');
         $this->_apiPromoCodes = Mage::getModel('squalomail/api_promoCodes');
         $this->_apiSubscribers = Mage::getModel('squalomail/api_subscribers');
@@ -464,6 +466,11 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
             } else {
                 $helper->logBatchStatus('Send batch operation');
                 $batchResponse = $squalomailApi->getBatchOperation()->add($batchJson);
+                if (empty($batchResponse['id']) || empty($batchResponse['status'])
+                    || in_array($batchResponse['status'], array('error', 'failed', 'canceled'), true)
+                ) {
+                    throw new UnexpectedValueException('SqualoMail did not accept the ecommerce batch.');
+                }
                 $helper->logRequest($batchJson, $batchResponse['id']);
                 //save batch id to db
                 $batch = $this->getSyncBatchesModel();
@@ -534,7 +541,11 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
         $resource = $helper->getCoreResource();
         $connection = $resource->getConnection('core_write');
         $tableName = $resource->getTableName('squalomail/ecommercesyncdata');
-        $where = array("batch_id IS NULL AND squalomail_sync_modified != 1");
+        $where = array(
+            "batch_id IS NULL AND squalomail_sync_modified != 1",
+            "NOT (type = ? AND (squalomail_sync_deleted = 1 OR squalomail_sync_error LIKE '%already exist%'))"
+                => Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT
+        );
         $connection->delete($tableName, $where);
     }
 
@@ -553,15 +564,44 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
         $resource = $helper->getCoreResource();
         $connection = $resource->getConnection('core_write');
         $tableName = $resource->getTableName('squalomail/ecommercesyncdata');
-        $where = array("batch_id IS NULL AND squalomail_store_id = ?" => $squalomailStoreId);
-        $connection->update(
-            $tableName,
-            array(
-                'batch_id' => $batchResponseId,
-                'squalomail_sync_delta' => $dateHelper->formatDate(null, 'Y-m-d H:i:s')
-            ),
-            $where
+        $sent = array(
+            'batch_id' => $batchResponseId,
+            'squalomail_sync_delta' => $dateHelper->formatDate(null, 'Y-m-d H:i:s')
         );
+
+        // Only acknowledge the PATCH and DELETE operations included in this accepted batch.
+        $products = $this->getApiProducts();
+        $productWhere = array(
+            'squalomail_store_id = ?' => $squalomailStoreId,
+            'type = ?' => Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT
+        );
+        $updates = $products->getQueuedUpdateIds();
+        if ($updates) {
+            $connection->update(
+                $tableName,
+                $sent + array('squalomail_sync_modified' => 0, 'squalomail_sync_error' => ''),
+                $productWhere + array('related_id IN (?)' => $updates, 'squalomail_sync_deleted = 0')
+            );
+        }
+        $deletes = $products->getQueuedDeleteIds();
+        if ($deletes) {
+            $connection->update(
+                $tableName,
+                $sent + array(
+                    'squalomail_sync_modified' => 0,
+                    'squalomail_synced_flag' => 0,
+                    'squalomail_sync_error' => Ebizmarts_SqualoMail_Model_Api_Products::PRODUCT_DISABLED_IN_MAGENTO
+                ),
+                $productWhere + array('related_id IN (?)' => $deletes, 'squalomail_sync_deleted = 1')
+            );
+        }
+        // Do not claim pending products beyond the batch limit as ordinary new items.
+        $connection->update($tableName, $sent, array(
+            'batch_id IS NULL AND squalomail_store_id = ?' => $squalomailStoreId,
+            "NOT (type = ? AND (squalomail_sync_modified = 1 OR squalomail_sync_deleted = 1"
+                . " OR squalomail_sync_error LIKE '%already exist%'))"
+                => Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT
+        ));
     }
 
     public function ecommerceSentCallback($args)
@@ -811,13 +851,28 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
                     $type = $line[1];
                     $id = $line[3];
 
+                    // 204 No Content is a successful DELETE, the sync data must stay as it is.
+                    if ($item['status_code'] == 204) {
+                        $helper->modifyCounterDataSentToSqualomail($type);
+                        continue;
+                    }
+
                     if ($item['status_code'] != 200) {
                         $squalomailErrors = Mage::getModel('squalomail/squalomailerrors');
                         //parse error
-                        $response = json_decode($item['response'], true);
+                        $response = (isset($item['response']) && is_string($item['response']))
+                            ? json_decode($item['response'], true)
+                            : array();
+                        if (!is_array($response)) {
+                            $response = array();
+                        }
+                        $response += array('type' => '', 'title' => '', 'detail' => '');
                         $errorDetails = $this->_processFileErrors($response);
 
-                        if (strstr($errorDetails, 'already exists')) {
+                        if ($helper->isAlreadyExistsApiError($errorDetails)
+                            || $helper->isAlreadyExistsApiError($response['detail'])
+                            || $helper->isAlreadyExistsApiError($response['title'])
+                        ) {
                             $this->setItemAsModified($squalomailStoreId, $id, $type);
                             $helper->modifyCounterDataSentToSqualomail($type);
                             continue;
@@ -856,7 +911,13 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
                     } else {
                         $syncDataItem = $this->getDataProduct($squalomailStoreId, $id, $type);
 
-                        if (!$syncDataItem->getSqualomailSyncModified()) {
+                        if ($type == Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT
+                            && ($syncDataItem->getSqualomailSyncDeleted()
+                                || $syncDataItem->getSqualomailSyncError()
+                                    == Ebizmarts_SqualoMail_Model_Api_Products::PRODUCT_DISABLED_IN_MAGENTO)
+                        ) {
+                            $helper->modifyCounterDataSentToSqualomail($type);
+                        } elseif (!$syncDataItem->getSqualomailSyncModified()) {
                             $syncModified = $this->enableMergeFieldsSending($type, $syncDataItem);
 
                             $this->saveSyncData(
@@ -897,9 +958,10 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
             $dataProduct = $this->getDataProduct($squalomailStoreId, $id, $type);
             $isProductDisabledInMagento = Ebizmarts_SqualoMail_Model_Api_Products::PRODUCT_DISABLED_IN_MAGENTO;
 
-            if ($dataProduct->getSqualomailSyncDeleted()
-                || $dataProduct->getSqualomailSyncError() == $isProductDisabledInMagento
-            ) {
+            if ($dataProduct->getSqualomailSyncDeleted()) {
+                // Keep an unsent DELETE eligible even if an earlier operation just failed.
+                $error = $dataProduct->getSqualomailSyncError();
+            } elseif ($dataProduct->getSqualomailSyncError() == $isProductDisabledInMagento) {
                 $error = $isProductDisabledInMagento;
             }
         }
@@ -915,17 +977,17 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
     {
         $errorDetails = "";
 
-        if (!empty($response['errors'])) {
+        if (is_array($response) && !empty($response['errors']) && is_array($response['errors'])) {
             foreach ($response['errors'] as $error) {
-                if (isset($error['field']) && isset($error['message'])) {
+                if (is_array($error) && isset($error['field']) && isset($error['message'])) {
                     $errorDetails .= $errorDetails != "" ? " / " : "";
                     $errorDetails .= $error['field'] . " : " . $error['message'];
                 }
             }
         }
 
-        if ($errorDetails == "") {
-            $errorDetails = $response['detail'];
+        if ($errorDetails == "" && is_array($response) && isset($response['detail'])) {
+            $errorDetails = (string)$response['detail'];
         }
 
         return $errorDetails;
@@ -1128,54 +1190,14 @@ class Ebizmarts_SqualoMail_Model_Api_Batches
      */
     protected function setItemAsModified($squalomailStoreId, $id, $type)
     {
-        $isMarkedAsDeleted = null;
-
-        if ($type == Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT) {
-            $dataProduct = $this->getDataProduct($squalomailStoreId, $id, $type);
-            $isMarkedAsDeleted = $dataProduct->getSqualomailSyncDeleted();
-            $isProductDisabledInMagento = Ebizmarts_SqualoMail_Model_Api_Products::PRODUCT_DISABLED_IN_MAGENTO;
-
-            if (!$isMarkedAsDeleted || $dataProduct->getSqualomailSyncError() != $isProductDisabledInMagento) {
-                $this->saveSyncData(
-                    $id,
-                    $type,
-                    $squalomailStoreId,
-                    null,
-                    null,
-                    1,
-                    0,
-                    null,
-                    1,
-                    true
-                );
-            } else {
-                $this->saveSyncData(
-                    $id,
-                    $type,
-                    $squalomailStoreId,
-                    null,
-                    $isProductDisabledInMagento,
-                    0,
-                    1,
-                    null,
-                    0,
-                    true
-                );
-            }
-        } else {
-            $this->saveSyncData(
-                $id,
-                $type,
-                $squalomailStoreId,
-                null,
-                null,
-                1,
-                0,
-                null,
-                1,
-                true
-            );
+        // A delayed POST conflict must not undo a more recent request to delete this product.
+        if ($type == Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT
+            && $this->getDataProduct($squalomailStoreId, $id, $type)->getSqualomailSyncDeleted()
+        ) {
+            return;
         }
+
+        $this->saveSyncData($id, $type, $squalomailStoreId, null, '', 1, 0, null, 1, true);
     }
 
     /**

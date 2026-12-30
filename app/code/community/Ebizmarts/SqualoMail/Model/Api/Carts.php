@@ -21,6 +21,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
     protected $_batchId;
 
     protected $_api = null;
+    protected $_apiProducts;
     protected $_token = null;
 
     /**
@@ -147,12 +148,18 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
         $modifiedCarts = $this->buildEcommerceCollectionToSync(
             Ebizmarts_SqualoMail_Model_Config::IS_QUOTE,
             "m4m.squalomail_sync_deleted = 0 AND m4m.squalomail_sync_delta < updated_at",
-            false
+            "modified"
         );
 
         $allCarts = array();
         foreach ($modifiedCarts as $cart) {
             $cartId = $cart->getEntityId();
+
+            if ($this->cartHasNoVisibleItems($cart)) {
+                $this->markEmptyCartAsSynced($cartId);
+                continue;
+            }
+
             /**
              * @var $customer Mage_Customer_Model_Customer
              */
@@ -209,14 +216,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
 
                     $this->addSyncDataToken($cartId, $this->getToken());
                 } else {
-                    $error = $helper->__('There is not supported products in this cart.');
-                    $this->addSyncDataError(
-                        $cartId,
-                        $error,
-                        null,
-                        false,
-                        $dateHelper->formatDate(null, 'Y-m-d H:i:s')
-                    );
+                    $this->handleCartWithoutSupportedProducts($cart);
                 }
             } else {
                 $jsonErrorMessage = json_last_error_msg();
@@ -327,15 +327,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
 
                     $this->addSyncDataToken($cartId, $this->getToken());
                 } else {
-                    $error = $helper->__('There is not supported products in this cart.');
-
-                    $this->addSyncDataError(
-                        $cartId,
-                        $error,
-                        null,
-                        false,
-                        $dateHelper->formatDate(null, 'Y-m-d H:i:s')
-                    );
+                    $this->handleCartWithoutSupportedProducts($cart);
                 }
             } else {
                 $jsonErrorMessage = json_last_error_msg();
@@ -399,6 +391,7 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
         $magentoStoreId = $this->getMagentoStoreId();
 
         $apiProduct = $this->getApiProducts();
+        $apiProduct->setSqualomailStoreId($this->getSqualomailStoreId());
         $apiProduct->setMagentoStoreId($magentoStoreId);
 
         $campaignId = $cart->getSqualomailCampaignId();
@@ -454,20 +447,10 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
                 ->getEcommerceSyncDataItem($productId, $isTypeProduct, $squalomailStoreId);
             $line = array();
 
-            if ($this->isProductTypeConfigurable($item)) {
-                $variant = null;
+            $variantId = $this->getCartItemVariantId($item);
 
-                if ($item->getOptionByCode('simple_product')) {
-                    $variant = $item->getOptionByCode('simple_product')->getProduct();
-                }
-
-                if (!$variant) {
-                    continue;
-                }
-
-                $variantId = $variant->getId();
-            } else {
-                $variantId = $item->getProductId();
+            if (!$variantId) {
+                continue;
             }
 
             //id can not be 0 so we add 1 to $itemCount before setting the id.
@@ -773,6 +756,176 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
     }
 
     /**
+     * @param Mage_Sales_Model_Quote $cart
+     * @return bool
+     */
+    protected function cartHasNoVisibleItems($cart)
+    {
+        $visibleItems = $cart->getAllVisibleItems();
+
+        return empty($visibleItems);
+    }
+
+    /**
+     * Skip empty carts and log an unsupported-product cart only once.
+     *
+     * @param Mage_Sales_Model_Quote $cart
+     */
+    protected function handleCartWithoutSupportedProducts($cart)
+    {
+        $cartId = $cart->getEntityId();
+
+        if ($this->cartHasNoVisibleItems($cart)) {
+            $this->markEmptyCartAsSynced($cartId);
+            return;
+        }
+
+        $error = $this->getHelper()->__('There is not supported products in this cart.');
+        $syncData = $this->getSqualomailEcommerceSyncDataModel()->getEcommerceSyncDataItem(
+            $cartId,
+            Ebizmarts_SqualoMail_Model_Config::IS_QUOTE,
+            $this->getSqualomailStoreId()
+        );
+        $delta = $this->getDateHelper()->formatDate(null, 'Y-m-d H:i:s');
+
+        if ($syncData->getSqualomailSyncError() == $error) {
+            $this->_updateSyncData(
+                $cartId,
+                $delta,
+                $error,
+                0,
+                null,
+                0,
+                null,
+                false,
+                -1
+            );
+            return;
+        }
+
+        $this->addSyncDataError(
+            $cartId,
+            $error,
+            null,
+            false,
+            $delta
+        );
+    }
+
+    /**
+     * Advance sync delta without leaving batch_id NULL so deleteUnsentItems() does not drop the row.
+     *
+     * @param int|string $cartId
+     */
+    protected function markEmptyCartAsSynced($cartId)
+    {
+        $this->_updateSyncData(
+            $cartId,
+            $this->getDateHelper()->formatDate(null, 'Y-m-d H:i:s'),
+            null,
+            0,
+            null,
+            null,
+            null,
+            false,
+            -1
+        );
+    }
+
+    /**
+     * Resolve the SqualoMail variant id for a cart item.
+     *
+     * @param Mage_Sales_Model_Quote_Item $item
+     * @return int|string|null
+     */
+    protected function getCartItemVariantId($item)
+    {
+        if (!$this->isProductTypeConfigurable($item)) {
+            return $item->getProductId();
+        }
+
+        $parentId = $item->getProductId();
+        $option = $item->getOptionByCode('simple_product');
+        if (is_object($option)) {
+            $product = $option->getProduct();
+            $id = is_object($product) ? $product->getId() : null;
+            if ($this->isVariantId($id, $parentId)) {
+                return $id;
+            }
+            $id = $option->getProductId();
+            if ($this->isVariantId($id, $parentId)) {
+                return $id;
+            }
+            $id = $option->getValue();
+            if ($this->isVariantId($id, $parentId)) {
+                return $id;
+            }
+        }
+
+        $skuItems = array();
+        $children = is_callable(array($item, 'getChildren')) ? $item->getChildren() : null;
+        if (is_array($children) || $children instanceof Traversable) {
+            foreach ($children as $child) {
+                if (!is_object($child)) {
+                    continue;
+                }
+                $id = $child->getProductId();
+                if ($this->isVariantId($id, $parentId)) {
+                    return $id;
+                }
+                $skuItems[] = $child;
+            }
+        }
+
+        // Varien_Object exposes quote item getters through __call().
+        $skus = array();
+        $options = is_callable(array($item, 'getProductOptions')) ? $item->getProductOptions() : null;
+        if (is_array($options) && isset($options['simple_sku'])
+            && is_string($options['simple_sku']) && $options['simple_sku'] !== ''
+        ) {
+            $skus[] = $options['simple_sku'];
+        }
+        $skuItems[] = $item;
+        foreach ($skuItems as $skuItem) {
+            $sku = is_callable(array($skuItem, 'getSku')) ? $skuItem->getSku() : null;
+            if (is_string($sku) && $sku !== '') {
+                $skus[] = $sku;
+            }
+        }
+        foreach (array_unique($skus) as $sku) {
+            $id = $this->getProductIdBySku($sku);
+            if ($this->isVariantId($id, $parentId)) {
+                return $id;
+            }
+        }
+
+        return null;
+    }
+
+    protected function isVariantId($id, $parentId)
+    {
+        return (is_int($id) || (is_string($id) && ctype_digit($id)))
+            && (int)$id > 0 && (int)$id !== (int)$parentId;
+    }
+
+    /**
+     * @return Mage_Catalog_Model_Product
+     */
+    protected function getCatalogProductModel()
+    {
+        return Mage::getModel('catalog/product');
+    }
+
+    /**
+     * @param string $sku
+     * @return int|string|false
+     */
+    protected function getProductIdBySku($sku)
+    {
+        return $this->getCatalogProductModel()->getIdBySku($sku);
+    }
+
+    /**
      * @return string
      */
     protected function isTypeProduct()
@@ -780,12 +933,17 @@ class Ebizmarts_SqualoMail_Model_Api_Carts extends Ebizmarts_SqualoMail_Model_Ap
         return Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT;
     }
 
+    public function setApiProducts(Ebizmarts_SqualoMail_Model_Api_Products $apiProducts)
+    {
+        $this->_apiProducts = $apiProducts;
+    }
+
     /**
      * @return Ebizmarts_SqualoMail_Model_Api_Products
      */
     protected function getApiProducts()
     {
-        return Mage::getModel('squalomail/api_products');
+        return $this->_apiProducts ?: Mage::getModel('squalomail/api_products');
     }
 
     /**

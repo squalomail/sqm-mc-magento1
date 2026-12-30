@@ -647,8 +647,8 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
         $productsApiMock = $this->_productsApiMock
             ->setMethods(
                 array(
-                    'getSqualomailStoreId', 'getMagentoStoreId', 'getProductResourceCollection',
-                    'getEcommerceProductsCollection', 'getBatchLimitFromConfig', 'makeBatchId',
+                    'getSqualomailStoreId', 'getMagentoStoreId', 'getItemResourceModelCollection',
+                    'getEcommerceResourceCollection', 'getBatchLimitFromConfig', 'makeBatchId',
                     '_buildDeleteProductRequest', 'addSyncDataError'
                 )
             )->getMock();
@@ -680,12 +680,12 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
 
         $productsApiMock
             ->expects($this->once())
-            ->method('getProductResourceCollection')
+            ->method('getItemResourceModelCollection')
             ->willReturn($productCollection);
 
         $productsApiMock
             ->expects($this->once())
-            ->method('getEcommerceProductsCollection')
+            ->method('getEcommerceResourceCollection')
             ->willReturn($productCollectionResourceMock);
 
         $productsApiMock->expects($this->once())->method('getBatchLimitFromConfig')->willReturn(null);
@@ -709,7 +709,10 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
             ->with($productMock, self::BATCH_ID, $squalomailStoreId)
             ->willReturn($data);
 
-        $productsApiMock->createDeletedProductsBatchJson();
+        $productMock->expects($this->once())->method('getId')->willReturn(self::PRODUCT_ID);
+        $productsApiMock->expects($this->never())->method('addSyncDataError');
+        $this->assertSame(array($data), $productsApiMock->createDeletedProductsBatchJson());
+        $this->assertSame(array(self::PRODUCT_ID), $productsApiMock->getQueuedDeleteIds());
     }
 
     /**
@@ -998,5 +1001,98 @@ class Ebizmarts_SqualoMail_Model_Api_ProductsTest extends PHPUnit_Framework_Test
         $variantProducts[] = $productMock;
 
         $productsApiMock->makeProductChildrenArray($productMock, $magentoStoreId, $isBuildUpdateProductRequest);
+    }
+
+    public function testShouldSendProductUpdateWhenProductAlreadyExists()
+    {
+        $productsApiMock = $this->_productsApiMock
+            ->setMethods(array('getHelper'))
+            ->getMock();
+
+        $helperMock = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Data::class)
+            ->disableOriginalConstructor()
+            ->setMethods(array('isAlreadyExistsApiError'))
+            ->getMock();
+
+        $productMock = $this->getMockBuilder(Mage_Catalog_Model_Product::class)
+            ->disableOriginalConstructor()
+            ->setMethods(
+                array(
+                    'getSqualomailSyncError',
+                    'getSqualomailSyncDelta',
+                    'getSqualomailSyncModified',
+                    'getSqualomailSyncedFlag'
+                )
+            )
+            ->getMock();
+
+        $error = 'Invalid Resource : Product with given id already exist. please use PUT/PATCH to update';
+
+        $productsApiMock->expects($this->once())->method('getHelper')->willReturn($helperMock);
+        $helperMock->expects($this->once())->method('isAlreadyExistsApiError')->with($error)->willReturn(true);
+        $productMock->expects($this->once())->method('getSqualomailSyncError')->willReturn($error);
+        $productMock->expects($this->never())->method('getSqualomailSyncDelta');
+
+        $result = $this->invokeProtectedMethod($productsApiMock, 'shouldSendProductUpdate', array($productMock));
+
+        $this->assertTrue($result);
+    }
+
+    public function testGetProductsToSyncWhereIncludesAlreadyExistErrors()
+    {
+        $productsApiMock = $this->_productsApiMock
+            ->setMethods(array('getHelper'))
+            ->getMock();
+
+        $where = $this->invokeProtectedMethod($productsApiMock, 'getProductsToSyncWhere');
+
+        $this->assertContains("m4m.squalomail_sync_error LIKE '%already exist%'", $where);
+        $this->assertContains('m4m.squalomail_sync_deleted = 0', $where);
+    }
+
+    public function testDisabledProductStaysPendingUntilBatchIsAccepted()
+    {
+        $productsApiMock = $this->_productsApiMock
+            ->setMethods(array('_updateSyncData'))
+            ->getMock();
+
+        $productsApiMock->expects($this->once())
+            ->method('_updateSyncData')
+            ->with(15, null, '', 0, 1, 0, null, false, -1);
+        $productsApiMock->updateDisabledProducts(15);
+    }
+
+    public function testPatchIsQueuedOnceAndRetriedAfterUnsubmittedBatch()
+    {
+        $api = $this->_productsApiMock->setMethods(array(
+            'initializeEcommerceResourceCollection', 'getHelper', 'isProductFlatTableEnabled',
+            '_markSpecialPrices', 'buildEcommerceCollectionToSync', 'makeBatchId',
+            '_buildUpdateProductRequest', '_updateSyncData', 'loadProductById'
+        ))->getMock();
+        $helper = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Data::class)
+            ->setMethods(array('getCurrentStoreId', 'setCurrentStore'))->getMock();
+        $api->method('getHelper')->willReturn($helper);
+        $api->method('initializeEcommerceResourceCollection')->willReturn(new Varien_Object());
+        $product = new Varien_Object(array('id' => 15, 'squalomail_sync_error' => 'Product already exist'));
+        $api->method('buildEcommerceCollectionToSync')->willReturn(array($product));
+        $patch = array(array('method' => 'PATCH', 'path' => '/products/15'));
+        $api->expects($this->exactly(2))->method('_buildUpdateProductRequest')->willReturn($patch);
+        $api->expects($this->never())->method('_updateSyncData');
+        $api->expects($this->never())->method('loadProductById');
+        $order = new Varien_Object(array('all_visible_items' => array(new Varien_Object(array('product_id' => 15)))));
+
+        $this->assertSame($patch, $api->createBatchJson());
+        $this->assertSame(array(15), $api->getQueuedUpdateIds());
+        $this->assertSame(array(), $api->sendModifiedProduct($order));
+        $this->assertSame($patch, $api->createBatchJson());
+    }
+
+    public function invokeProtectedMethod($object, $methodName, array $parameters = array())
+    {
+        $reflection = new ReflectionClass(get_class($object));
+        $method = $reflection->getMethod($methodName);
+        $method->setAccessible(true);
+
+        return $method->invokeArgs($object, $parameters);
     }
 }

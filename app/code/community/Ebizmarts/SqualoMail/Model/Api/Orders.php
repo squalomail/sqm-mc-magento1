@@ -25,6 +25,7 @@ class Ebizmarts_SqualoMail_Model_Api_Orders extends Ebizmarts_SqualoMail_Model_A
     protected $_counter;
     protected $_batchId;
     protected $_api = null;
+    protected $_apiProducts;
     protected $_listsCampaignIds = array();
 
     /**
@@ -426,7 +427,10 @@ class Ebizmarts_SqualoMail_Model_Api_Orders extends Ebizmarts_SqualoMail_Model_A
             $productSyncError = $productSyncData->getSqualomailSyncError();
             $isProductEnabled = $apiProduct->isProductEnabled($productId);
 
-            if ($this->isUnsupportedProductSyncError($productSyncError)) {
+            // The conflict stays on the product until SqualoMail accepts the PATCH batch.
+            if ($this->isUnsupportedProductSyncError($productSyncError)
+                || $this->isAlreadyExistsSyncError($productSyncError)
+            ) {
                 $productSyncError = '';
             }
 
@@ -1080,12 +1084,17 @@ class Ebizmarts_SqualoMail_Model_Api_Orders extends Ebizmarts_SqualoMail_Model_A
         return $isCampaingFromCurrentList;
     }
 
+    public function setApiProducts(Ebizmarts_SqualoMail_Model_Api_Products $apiProducts)
+    {
+        $this->_apiProducts = $apiProducts;
+    }
+
     /**
      * @return Ebizmarts_SqualoMail_Model_Api_Products
      */
     protected function getApiProduct()
     {
-        return Mage::getModel('squalomail/api_products');
+        return $this->_apiProducts ?: Mage::getModel('squalomail/api_products');
     }
 
     /**

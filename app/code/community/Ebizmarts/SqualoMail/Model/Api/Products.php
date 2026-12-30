@@ -35,6 +35,10 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     protected $_ecommerceProductsCollection;
 
+    // Shared by the catalog, carts and orders for one store batch only.
+    protected $_queuedUpdates = array();
+    protected $_queuedDeletes = array();
+
     public function __construct()
     {
         parent::__construct();
@@ -53,6 +57,8 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     public function createBatchJson()
     {
+        $this->_queuedUpdates = array();
+        $this->_queuedDeletes = array();
         $squalomailStoreId = $this->getSqualomailStoreId();
         $magentoStoreId = $this->getMagentoStoreId();
 
@@ -84,7 +90,7 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
          */
         $collection = $this->buildEcommerceCollectionToSync(
             Ebizmarts_SqualoMail_Model_Config::IS_PRODUCT,
-            "m4m.squalomail_sync_delta IS null OR m4m.squalomail_sync_modified = 1",
+            $this->getProductsToSyncWhere(),
             "not-sent"
         );
 
@@ -98,9 +104,9 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
             if ($this->shouldSendProductUpdate($product)) {
                 $buildUpdateOperations = $this->_buildUpdateProductRequest($product, $batchId);
 
-                if ($buildUpdateOperations !== false) {
+                if (!empty($buildUpdateOperations)) {
                     $batchArray = array_merge($buildUpdateOperations, $batchArray);
-                    $this->addSyncData($productId);
+                    $this->_queuedUpdates[$productId] = true;
                 }
 
                 $counter = $this->_getBatchCounter($batchArray);
@@ -176,13 +182,8 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
             if (!empty($data)) {
                 $batchArray[$counter] = $data;
                 $counter++;
+                $this->_queuedDeletes[$product->getId()] = true;
             }
-
-            $this->addSyncDataError(
-                $product->getId(),
-                $squalomailStoreId,
-                self::PRODUCT_DISABLED_IN_MAGENTO
-            );
         }
 
         return $batchArray;
@@ -542,7 +543,8 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     public function updateDisabledProducts($productId)
     {
-        $this->markSyncDataAsDeleted($productId, 0);
+        // A pending DELETE is not an unsent POST. Keep it across cleanup and failed submissions.
+        $this->_updateSyncData($productId, null, '', 0, 1, 0, null, false, -1);
     }
 
     /**
@@ -563,6 +565,10 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
 
         foreach ($items as $item) {
             $itemProductId = $item->getProductId();
+
+            if (isset($this->_queuedUpdates[$itemProductId])) {
+                continue;
+            }
 
             $product = $this->loadProductById($itemProductId);
             $productId = $product->getId();
@@ -589,23 +595,26 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
             $syncModified = $productSyncData->getSqualomailSyncModified();
             $productSyncDelta = $productSyncData->getSqualomailSyncDelta();
             $isProductEnabled = $this->isProductEnabled($productId);
-            $wasMarkedUnsupported = $this->isUnsupportedProductSyncError(
-                $productSyncData->getSqualomailSyncError()
-            );
+            $syncError = $productSyncData->getSqualomailSyncError();
+            $wasMarkedUnsupported = $this->isUnsupportedProductSyncError($syncError);
+            $alreadyExistsRemotely = $this->isAlreadyExistsSyncError($syncError);
 
-            if ($syncModified && $isProductEnabled && !$wasMarkedUnsupported) {
+            if ($isProductEnabled
+                && !$wasMarkedUnsupported
+                && ($syncModified || $alreadyExistsRemotely)
+            ) {
                 $buildUpdateOperations = $this->_buildUpdateProductRequest(
                     $product,
                     $batchId
                 );
 
-                if ($buildUpdateOperations !== false) {
+                if (!empty($buildUpdateOperations)) {
                     // json correctly encoded
                     $data = array_merge(
                         $buildUpdateOperations,
                         $data
                     );
-                    $this->addSyncData($productId);
+                    $this->_queuedUpdates[$productId] = true;
                 }
             } elseif (!$productSyncDelta || !$isProductEnabled || $wasMarkedUnsupported) {
                 $bodyData = $this->_buildNewProductRequest($product, $batchId);
@@ -685,10 +694,37 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     protected function shouldSendProductUpdate($product)
     {
+        if ($this->isAlreadyExistsSyncError($product->getSqualomailSyncError())) {
+            return true;
+        }
+
         return $product->getSqualomailSyncModified()
             && $product->getSqualomailSyncDelta()
             && $product->getSqualomailSyncedFlag()
             && $product->getSqualomailSyncError() == '';
+    }
+
+    /**
+     * Include products that failed because SqualoMail already has the same id.
+     *
+     * @return string
+     */
+    protected function getProductsToSyncWhere()
+    {
+        return "(m4m.squalomail_sync_deleted IS NULL OR m4m.squalomail_sync_deleted = 0)"
+            . " AND (m4m.squalomail_sync_delta IS null"
+            . " OR m4m.squalomail_sync_modified = 1"
+            . " OR m4m.squalomail_sync_error LIKE '%already exist%')";
+    }
+
+    public function getQueuedUpdateIds()
+    {
+        return array_keys($this->_queuedUpdates);
+    }
+
+    public function getQueuedDeleteIds()
+    {
+        return array_keys($this->_queuedDeletes);
     }
 
     /**
@@ -882,8 +918,7 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
      */
     protected function buildSqualomailDataWhere($collection)
     {
-        $whereCreateBatchJson = "m4m.squalomail_sync_delta IS null OR m4m.squalomail_sync_modified = 1";
-        $this->_ecommerceProductsCollection->addWhere($collection, $whereCreateBatchJson);
+        $this->_ecommerceProductsCollection->addWhere($collection, $this->getProductsToSyncWhere());
     }
 
     /**
@@ -1313,6 +1348,9 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
          * @var $collection Ebizmarts_SqualoMail_Model_Resource_Ecommercesyncdata_Product_Collection
          */
         $collection = Mage::getResourceModel('squalomail/ecommercesyncdata_product_collection');
+        // The collection is re-created during a sync run, so the stores must be set on every instance.
+        $collection->setSqualomailStoreId($this->getSqualomailStoreId());
+        $collection->setStoreId($this->getMagentoStoreId());
 
         return $collection;
     }
@@ -1335,7 +1373,7 @@ class Ebizmarts_SqualoMail_Model_Api_Products extends Ebizmarts_SqualoMail_Model
     protected function addFilters(Mage_Catalog_Model_Resource_Product_Collection $collection, $isNewItem = "new")
     {
         $magentoStoreId = $this->getMagentoStoreId();
-        if ($isNewItem = "new") {
+        if ($isNewItem == "new") {
             $collection->addStoreFilter($magentoStoreId);
             $this->getHelper()->addResendFilter(
                 $collection,

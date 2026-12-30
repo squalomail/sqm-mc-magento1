@@ -174,6 +174,15 @@ class Ebizmarts_SqualoMail_Model_Api_ItemSynchronizer
             && strpos($error, 'This product type is not supported on SqualoMail.') !== false;
     }
 
+    /**
+     * @param string|null $error
+     * @return bool
+     */
+    protected function isAlreadyExistsSyncError($error)
+    {
+        return $this->getHelper()->isAlreadyExistsApiError($error);
+    }
+
     protected function addSyncDataToken($id, $token)
     {
         $this->_updateSyncData(

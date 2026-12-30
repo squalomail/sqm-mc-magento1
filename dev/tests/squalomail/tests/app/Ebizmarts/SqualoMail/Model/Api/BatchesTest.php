@@ -684,6 +684,45 @@ class Ebizmarts_SqualoMail_Model_Api_BatchesTest extends PHPUnit_Framework_TestC
         $apiBatchesMock->_getResults($magentoStoreId, $isEcommerceData);
     }
 
+    public function testProductOperationsAreAcknowledgedOnlyAfterBatchAcceptance()
+    {
+        $batches = $this->_apiBatchesMock->disableOriginalConstructor()
+            ->setMethods(array('getHelper', 'getSyncBatchesModel', 'markItemsAsSent', '_showResumeEcommerce'))
+            ->getMock();
+        $helper = $this->getMockBuilder(Ebizmarts_SqualoMail_Helper_Data::class)
+            ->disableOriginalConstructor()->setMethods(array('getApi', 'logRequest', 'logBatchStatus'))->getMock();
+        $api = $this->getMockBuilder(Ebizmarts_SqualoMail::class)
+            ->disableOriginalConstructor()->setMethods(array('getBatchOperation'))->getMock();
+        $operations = $this->getMockBuilder(SqualoMail_BatchOperations::class)
+            ->disableOriginalConstructor()->setMethods(array('add'))->getMock();
+        $batch = $this->getMockBuilder(Varien_Object::class)->setMethods(array('save'))->getMock();
+        $batches->method('getHelper')->willReturn($helper);
+        $helper->method('getApi')->willReturn($api);
+        $api->method('getBatchOperation')->willReturn($operations);
+        $operations->expects($this->exactly(3))->method('add')->willReturnOnConsecutiveCalls(
+            array(), array('id' => 'bad', 'status' => 'failed'), $this->getBatchResponse()
+        );
+        $batches->expects($this->once())->method('getSyncBatchesModel')->willReturn($batch);
+        $batch->expects($this->once())->method('save');
+        $batches->expects($this->once())->method('markItemsAsSent')->with('cfb450eb11', 'store');
+
+        $payload = array('operations' => array(
+            array('method' => 'PATCH', 'path' => '/ecommerce/stores/store/products/15'),
+            array('method' => 'DELETE', 'path' => '/ecommerce/stores/store/products/16')
+        ));
+        $send = new ReflectionMethod($batches, '_processBatchOperations');
+        $send->setAccessible(true);
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $send->invoke($batches, $payload, 'store', 1);
+                $this->fail('An unaccepted batch must not be acknowledged.');
+            } catch (UnexpectedValueException $e) {
+                $this->assertContains('did not accept', $e->getMessage());
+            }
+        }
+        $send->invoke($batches, $payload, 'store', 1);
+    }
+
     public function testSendStoreSubscriberBatch()
     {
         $storeId = 1;
